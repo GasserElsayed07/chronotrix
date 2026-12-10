@@ -24,6 +24,7 @@ class FreeReceiver : BroadcastReceiver() {
             pending = pending,
         )
         StatusNotification.show(context)
+        OmnitrixBubble.refresh(context)
         StatusService.start(context)
         if (StatusChannel.isUiAttached) {
             StatusChannel.notifyUiReload()

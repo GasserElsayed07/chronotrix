@@ -37,7 +37,13 @@ object OmnitrixBubble {
             hide(app)
             return
         }
-        if (view == null) show(app)
+        if (view == null) show(app) else refresh(app)
+    }
+
+    /** Redraws the core so the bubble shows the state just saved. */
+    fun refresh(context: Context) {
+        val bubble = view as? PixelWatchView ?: return
+        bubble.showState(StatusPrefs.read(context.applicationContext).state)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -61,7 +67,7 @@ object OmnitrixBubble {
                 y = startY
             }
         val bubble =
-            PixelWatchView(app).apply {
+            PixelWatchView(app, StatusPrefs.read(app).state).apply {
                 setOnTouchListener(DragListener(app, params, manager))
             }
         try {
@@ -140,16 +146,29 @@ object OmnitrixBubble {
     }
 }
 
-/** 32x32 purple watch, scaled up with hard edges. */
-private class PixelWatchView(context: Context) : View(context) {
-    private val bitmap = drawWatch(32)
+/** 32x32 purple watch, scaled up with hard edges. The core is the current state. */
+private class PixelWatchView(
+    context: Context,
+    initialSlug: String,
+) : View(context) {
+    private var slug: String = initialSlug
+    private var bitmap: Bitmap = drawWatch(32, initialSlug)
     private val paint = Paint().apply { isFilterBitmap = false }
+
+    fun showState(next: String) {
+        if (next == slug) return
+        slug = next
+        val previous = bitmap
+        bitmap = drawWatch(32, next)
+        previous.recycle()
+        invalidate()
+    }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawBitmap(bitmap, null, android.graphics.Rect(0, 0, width, height), paint)
     }
 
-    private fun drawWatch(size: Int): Bitmap {
+    private fun drawWatch(size: Int, slug: String): Bitmap {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(size * size)
         val center = size / 2
@@ -173,14 +192,10 @@ private class PixelWatchView(context: Context) : View(context) {
                 pixels[y * size + x] = color
             }
         }
-        // A small hourglass in the core, the part you press on the real dial.
-        val core =
-            arrayOf(
-                "###",
-                ".#.",
-                "###",
-            )
-        stamp(pixels, size, 14, 13, core, pale)
+        val glyph = glyphFor(slug)
+        val top = (size - glyph.size) / 2
+        val left = (size - glyph[0].length) / 2
+        stamp(pixels, size, left, top, glyph, pale)
         bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
         return bitmap
     }
@@ -206,3 +221,128 @@ private class PixelWatchView(context: Context) : View(context) {
         }
     }
 }
+
+/** A 7x7 picture of the activity, drawn in the middle of the watch. */
+private fun glyphFor(slug: String): Array<String> =
+    when (slug) {
+        "work" ->
+            arrayOf(
+                "..###..",
+                ".#####.",
+                "##.#.##",
+                "#######",
+                "#.....#",
+                "#.....#",
+                ".#####.",
+            )
+        "personal_projects" ->
+            arrayOf(
+                ".#####.",
+                "#.....#",
+                "#.....#",
+                "#######",
+                "...#...",
+                ".#####.",
+                ".#####.",
+            )
+        "praying" ->
+            arrayOf(
+                "...#...",
+                "..###..",
+                ".#####.",
+                "...#...",
+                "#######",
+                "#.....#",
+                "#######",
+            )
+        "eating" ->
+            arrayOf(
+                "#..#..#",
+                "#..#..#",
+                "#..#..#",
+                ".#####.",
+                "..###..",
+                "...#...",
+                "..###..",
+            )
+        "with_friends" ->
+            arrayOf(
+                ".#...#.",
+                "###.###",
+                ".#...#.",
+                ".#.#.#.",
+                "#.#.#.#",
+                "#.#.#.#",
+                "#.#.#.#",
+            )
+        "mashawer" ->
+            arrayOf(
+                "...#...",
+                "..###..",
+                "...#...",
+                ".#.#.#.",
+                "..###..",
+                "...#.#.",
+                "..#.#..",
+            )
+        "studying" ->
+            arrayOf(
+                ".#####.",
+                "##...##",
+                "##...##",
+                "##.#.##",
+                "##...##",
+                "##...##",
+                ".#####.",
+            )
+        "college" ->
+            arrayOf(
+                "...#...",
+                ".#####.",
+                "#######",
+                ".#####.",
+                "...#...",
+                "..###..",
+                ".#####.",
+            )
+        "training" ->
+            arrayOf(
+                "#.....#",
+                "#.....#",
+                "#######",
+                "#######",
+                "#######",
+                "#.....#",
+                "#.....#",
+            )
+        "sleep" ->
+            arrayOf(
+                "#......",
+                "###....",
+                "#######",
+                "#######",
+                "#.....#",
+                "#.....#",
+                "#.....#",
+            )
+        "free" ->
+            arrayOf(
+                ".#####.",
+                "#.#.#.#",
+                ".#####.",
+                "..###..",
+                "..###..",
+                "..###..",
+                ".#####.",
+            )
+        else ->
+            arrayOf(
+                ".......",
+                ".......",
+                "..###..",
+                "..###..",
+                "..###..",
+                ".......",
+                ".......",
+            )
+    }
