@@ -22,8 +22,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # The action's default package list still asks for "tools", which
+      # current SDK managers no longer ship. platform-tools is enough.
       - name: Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Flutter
         uses: subosito/flutter-action@v2
