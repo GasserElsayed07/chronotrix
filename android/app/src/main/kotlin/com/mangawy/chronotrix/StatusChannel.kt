@@ -66,6 +66,7 @@ object StatusChannel {
         val pending = (map["pending"] as? Number)?.toInt() ?: 0
         val enabled = map["enabled"] as? Boolean
         StatusPrefs.write(context, state, label, sinceMs, pending, enabled)
+        OmnitrixBubble.refresh(context)
         if (StatusPrefs.isEnabled(context)) {
             StatusNotification.show(context)
             StatusService.start(context)

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
+import '../dial_math.dart';
 import '../states.dart';
 import 'theme.dart';
 
@@ -31,20 +32,25 @@ class OmnitrixPage extends StatefulWidget {
 }
 
 class _OmnitrixPageState extends State<OmnitrixPage>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const _count = 11;
 
   final _dialKey = GlobalKey();
 
-  late double _rotation;
+  late final ValueNotifier<double> _rotation;
   var _lastIndex = 0;
   var _locking = false;
   var _tracking = false;
   var _dragged = false;
   Offset _lastPoint = Offset.zero;
   late final AnimationController _lock;
+  late final AnimationController _glide;
+  var _glideFrom = 0.0;
+  var _glideDelta = 0.0;
 
   double get _slice => 2 * math.pi / _count;
+
+  int get _selected => selectedIndex(rotation: _rotation.value, count: _count);
 
   @override
   void initState() {
@@ -54,54 +60,52 @@ class _OmnitrixPageState extends State<OmnitrixPage>
       (state) => state.slug == current,
     );
     final start = index < 0 ? 0 : index;
-    _rotation = -start * _slice;
+    _rotation = ValueNotifier<double>(-start * _slice);
     _lastIndex = start;
     _lock = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 420),
     )..addListener(() => setState(() {}));
+    _glide = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    )..addListener(_onGlide);
   }
 
   @override
   void dispose() {
+    _glide.removeListener(_onGlide);
+    _glide.dispose();
     _lock.dispose();
+    _rotation.dispose();
     super.dispose();
   }
 
-  int get _selected {
-    var best = 0;
-    var bestDistance = double.infinity;
-    for (var i = 0; i < _count; i++) {
-      final distance = _wrap(i * _slice + _rotation).abs();
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = i;
-      }
-    }
-    return best;
-  }
-
-  double _wrap(double angle) {
-    var value = angle % (2 * math.pi);
-    if (value > math.pi) value -= 2 * math.pi;
-    if (value < -math.pi) value += 2 * math.pi;
-    return value;
-  }
-
-  void _rotateBy(double delta) {
-    setState(() => _rotation += delta);
+  /// Moves the faces. The name under the dial changes only when the face
+  /// under the marker changes, so a drag does not rebuild the whole page.
+  void _applyRotation(double next, {required bool haptic}) {
+    _rotation.value = next;
     final selected = _selected;
-    if (selected != _lastIndex) {
-      _lastIndex = selected;
-      HapticFeedback.selectionClick();
-    }
+    if (selected == _lastIndex) return;
+    _lastIndex = selected;
+    if (haptic) HapticFeedback.selectionClick();
+    if (mounted) setState(() {});
+  }
+
+  void _onGlide() {
+    final t = Curves.easeOutCubic.transform(_glide.value);
+    _applyRotation(_glideFrom + _glideDelta * t, haptic: false);
   }
 
   void _snap() {
-    final target = -_selected * _slice;
-    var delta = target - _rotation;
-    delta = _wrap(delta);
-    setState(() => _rotation += delta);
+    final delta = snapDelta(rotation: _rotation.value, count: _count);
+    if (delta.abs() < 0.0005) {
+      _applyRotation(_rotation.value + delta, haptic: false);
+      return;
+    }
+    _glideFrom = _rotation.value;
+    _glideDelta = delta;
+    _glide.forward(from: 0);
   }
 
   /// The center square is drawn on a 64-pixel grid, inset by the padding.
@@ -117,6 +121,7 @@ class _OmnitrixPageState extends State<OmnitrixPage>
 
   void _onPointerDown(PointerDownEvent event) {
     if (_locking) return;
+    if (_glide.isAnimating) _glide.stop();
     _tracking = true;
     _dragged = false;
     _lastPoint = event.localPosition;
@@ -131,8 +136,19 @@ class _OmnitrixPageState extends State<OmnitrixPage>
     final center = box.size.center(Offset.zero);
     final a1 = math.atan2(_lastPoint.dy - center.dy, _lastPoint.dx - center.dx);
     final a2 = math.atan2(local.dy - center.dy, local.dx - center.dx);
+    final painted = math.max(0.0, box.size.shortestSide - 56);
+    final minRadius = painted * 18 / 64;
+    final radius = (local - center).distance;
     _lastPoint = local;
-    _rotateBy(_wrap(a2 - a1));
+    _applyRotation(
+      _rotation.value +
+          dampedAngleDelta(
+            rawDelta: wrapAngle(a2 - a1),
+            radius: radius,
+            minRadius: minRadius,
+          ),
+      haptic: true,
+    );
   }
 
   void _onPointerUp(PointerUpEvent event) {
@@ -168,10 +184,11 @@ class _OmnitrixPageState extends State<OmnitrixPage>
   }
 
   /// One icon per state, standing upright while the ring turns under them.
-  Widget _faces(double side) {
+  Widget _faces(double side, double rotation) {
     final radius = side * 18 / 64;
     final iconSize = side * 0.10;
     final selectedSize = side * 0.16;
+    final selected = selectedIndex(rotation: rotation, count: _count);
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -179,18 +196,18 @@ class _OmnitrixPageState extends State<OmnitrixPage>
           Positioned(
             left:
                 side / 2 +
-                math.cos(-math.pi / 2 + i * _slice + _rotation) * radius -
+                math.cos(-math.pi / 2 + i * _slice + rotation) * radius -
                 iconSize / 2,
             top:
                 side / 2 +
-                math.sin(-math.pi / 2 + i * _slice + _rotation) * radius -
+                math.sin(-math.pi / 2 + i * _slice + rotation) * radius -
                 iconSize / 2,
             width: iconSize,
             height: iconSize,
             child: Icon(
               iconForState(ActivityStates.all[i].slug),
               size: iconSize,
-              color: i == _selected
+              color: i == selected
                   ? const Color(0xFFE9D5FF)
                   : const Color(0xFFA855F7),
             ),
@@ -201,7 +218,7 @@ class _OmnitrixPageState extends State<OmnitrixPage>
           width: selectedSize,
           height: selectedSize,
           child: Icon(
-            iconForState(ActivityStates.all[_selected].slug),
+            iconForState(ActivityStates.all[selected].slug),
             size: selectedSize,
             color: const Color(0xFFE9D5FF),
           ),
@@ -212,7 +229,7 @@ class _OmnitrixPageState extends State<OmnitrixPage>
 
   @override
   Widget build(BuildContext context) {
-    final state = ActivityStates.all[_selected];
+    final state = ActivityStates.all[_lastIndex];
     return Scaffold(
       backgroundColor: widget.overOtherApps
           ? const Color(0x99000000)
@@ -250,7 +267,15 @@ class _OmnitrixPageState extends State<OmnitrixPage>
                           ),
                           // Icons are pictures only. The listener above
                           // them is what receives the drag and the press.
-                          IgnorePointer(child: _faces(side)),
+                          // Listening here, instead of rebuilding the page,
+                          // is what keeps the first frames of a drag smooth.
+                          IgnorePointer(
+                            child: ValueListenableBuilder<double>(
+                              valueListenable: _rotation,
+                              builder: (context, rotation, _) =>
+                                  _faces(side, rotation),
+                            ),
+                          ),
                         ],
                       );
                     },
@@ -305,7 +330,7 @@ class _DialPainter extends CustomPainter {
         if (distance > 31 * 31) continue;
         if (distance >= 25 * 25) {
           final angle = math.atan2(dy, dx);
-          final fromTop = _wrap(angle - (-math.pi / 2)).abs();
+          final fromTop = wrapAngle(angle - (-math.pi / 2)).abs();
           final inMarker = fromTop < 0.28;
           cell(x, y, inMarker ? _pale : ((x + y).isEven ? _purple : _deep));
         } else if (distance >= 22 * 22) {
@@ -338,13 +363,6 @@ class _DialPainter extends CustomPainter {
         }
       }
     }
-  }
-
-  double _wrap(double angle) {
-    var value = angle % (2 * math.pi);
-    if (value > math.pi) value -= 2 * math.pi;
-    if (value < -math.pi) value += 2 * math.pi;
-    return value;
   }
 
   @override
