@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.Typeface
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -22,8 +24,9 @@ import kotlin.math.abs
  * after the user turns on "Display over other apps", and the watch is
  * removed if that permission goes away.
  *
- * The picture is drawn at 32x32 and scaled up without smoothing, so the
- * edges stay blocky.
+ * The ring is drawn at 32x32 and scaled up without smoothing, so the
+ * edges stay blocky. The picture in the middle is the same Material
+ * icon the dial uses, drawn at the center of the bubble.
  */
 object OmnitrixBubble {
     private const val TAG = "Chronotrix"
@@ -146,35 +149,55 @@ object OmnitrixBubble {
     }
 }
 
-/** 32x32 purple watch, scaled up with hard edges. The core is the current state. */
+/**
+ * 32x32 purple watch, scaled up with hard edges.
+ *
+ * The mark in the middle is drawn afterwards, at the real center of the
+ * view. Stamping it into this bitmap put an odd-width picture one pixel
+ * left of the ring.
+ */
 private class PixelWatchView(
     context: Context,
     initialSlug: String,
 ) : View(context) {
     private var slug: String = initialSlug
-    private var bitmap: Bitmap = drawWatch(32, initialSlug)
+    private val bitmap = drawWatch(32)
     private val paint = Paint().apply { isFilterBitmap = false }
+    private val iconPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFE9D5FF.toInt()
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.createFromAsset(context.assets, ICON_FONT)
+        }
+    private val iconBounds = Rect()
 
     fun showState(next: String) {
         if (next == slug) return
         slug = next
-        val previous = bitmap
-        bitmap = drawWatch(32, next)
-        previous.recycle()
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawBitmap(bitmap, null, android.graphics.Rect(0, 0, width, height), paint)
+        val mark = iconFor(slug)
+        iconPaint.textSize = width.coerceAtMost(height) * 0.46f
+        iconPaint.getTextBounds(mark, 0, mark.length, iconBounds)
+        canvas.drawText(
+            mark,
+            width / 2f,
+            height / 2f - iconBounds.exactCenterY(),
+            iconPaint,
+        )
     }
 
-    private fun drawWatch(size: Int, slug: String): Bitmap {
+    private fun drawWatch(size: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(size * size)
-        val center = size / 2
+        // Pixel 0 sits on the left edge. The middle of the bitmap is
+        // between the two central pixels, not on pixel size/2.
+        val center = (size - 1) / 2.0
         val purple = 0xFFA855F7.toInt()
         val deep = 0xFF6D28D9.toInt()
-        val pale = 0xFFE9D5FF.toInt()
         val black = 0xFF120818.toInt()
         for (y in 0 until size) {
             for (x in 0 until size) {
@@ -192,157 +215,32 @@ private class PixelWatchView(
                 pixels[y * size + x] = color
             }
         }
-        val glyph = glyphFor(slug)
-        val top = (size - glyph.size) / 2
-        val left = (size - glyph[0].length) / 2
-        stamp(pixels, size, left, top, glyph, pale)
         bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
         return bitmap
     }
-
-    private fun stamp(
-        pixels: IntArray,
-        size: Int,
-        left: Int,
-        top: Int,
-        rows: Array<String>,
-        color: Int,
-    ) {
-        rows.forEachIndexed { row, line ->
-            line.forEachIndexed { col, cell ->
-                if (cell == '#') {
-                    val x = left + col
-                    val y = top + row
-                    if (x in 0 until size && y in 0 until size) {
-                        pixels[y * size + x] = color
-                    }
-                }
-            }
-        }
-    }
 }
 
-/** A 7x7 picture of the activity, drawn in the middle of the watch. */
-private fun glyphFor(slug: String): Array<String> =
-    when (slug) {
-        "work" ->
-            arrayOf(
-                "..###..",
-                ".#####.",
-                "##.#.##",
-                "#######",
-                "#.....#",
-                "#.....#",
-                ".#####.",
-            )
-        "personal_projects" ->
-            arrayOf(
-                ".#####.",
-                "#.....#",
-                "#.....#",
-                "#######",
-                "...#...",
-                ".#####.",
-                ".#####.",
-            )
-        "praying" ->
-            arrayOf(
-                "...#...",
-                "..###..",
-                ".#####.",
-                "...#...",
-                "#######",
-                "#.....#",
-                "#######",
-            )
-        "eating" ->
-            arrayOf(
-                "#..#..#",
-                "#..#..#",
-                "#..#..#",
-                ".#####.",
-                "..###..",
-                "...#...",
-                "..###..",
-            )
-        "with_friends" ->
-            arrayOf(
-                ".#...#.",
-                "###.###",
-                ".#...#.",
-                ".#.#.#.",
-                "#.#.#.#",
-                "#.#.#.#",
-                "#.#.#.#",
-            )
-        "mashawer" ->
-            arrayOf(
-                "...#...",
-                "..###..",
-                "...#...",
-                ".#.#.#.",
-                "..###..",
-                "...#.#.",
-                "..#.#..",
-            )
-        "studying" ->
-            arrayOf(
-                ".#####.",
-                "##...##",
-                "##...##",
-                "##.#.##",
-                "##...##",
-                "##...##",
-                ".#####.",
-            )
-        "college" ->
-            arrayOf(
-                "...#...",
-                ".#####.",
-                "#######",
-                ".#####.",
-                "...#...",
-                "..###..",
-                ".#####.",
-            )
-        "training" ->
-            arrayOf(
-                "#.....#",
-                "#.....#",
-                "#######",
-                "#######",
-                "#######",
-                "#.....#",
-                "#.....#",
-            )
-        "sleep" ->
-            arrayOf(
-                "#......",
-                "###....",
-                "#######",
-                "#######",
-                "#.....#",
-                "#.....#",
-                "#.....#",
-            )
-        "free" ->
-            arrayOf(
-                ".#####.",
-                "#.#.#.#",
-                ".#####.",
-                "..###..",
-                "..###..",
-                "..###..",
-                ".#####.",
-            )
-        else ->
-            arrayOf(
-                ".......",
-                ".......",
-                "..###..",
-                "..###..",
-                "..###..",
-                ".......",
-                ".......",
-            )
-    }
+/**
+ * The same pictures as iconForState in lib/ui/omnitrix_page.dart.
+ * The numbers are the Material Icons code points.
+ */
+private fun iconFor(slug: String): String {
+    val code =
+        when (slug) {
+            "work" -> 0xE6F4
+            "personal_projects" -> 0xE369
+            "praying" -> 0xF0636
+            "eating" -> 0xE532
+            "with_friends" -> 0xE2EE
+            "mashawer" -> 0xE1E1
+            "studying" -> 0xE3DD
+            "college" -> 0xE559
+            "training" -> 0xE28D
+            "sleep" -> 0xE0D7
+            "free" -> 0xE178
+            else -> 0xE163
+        }
+    return String(Character.toChars(code))
+}
+
+private const val ICON_FONT = "fonts/MaterialIcons-Regular.otf"
