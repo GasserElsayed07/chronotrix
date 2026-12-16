@@ -26,6 +26,16 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
+    override fun onResume() {
+        super.onResume()
+        StatusChannel.onUiResume()
+    }
+
+    override fun onPause() {
+        StatusChannel.onUiPause()
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

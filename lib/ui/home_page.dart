@@ -89,6 +89,35 @@ class _HomePageState extends State<HomePage> {
                 else
                   for (final event in controller.recent)
                     _RecentRow(event: event),
+                const SizedBox(height: 32),
+                const Text(
+                  'SYNC LOG',
+                  style: TextStyle(
+                    color: ChronoColors.muted,
+                    fontSize: 11,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (controller.syncLog.isEmpty)
+                  const Text(
+                    'No sync attempts yet.',
+                    style: TextStyle(color: ChronoColors.muted),
+                  )
+                else
+                  for (final line in controller.syncLog)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        line,
+                        style: TextStyle(
+                          color: ChronoColors.muted,
+                          fontSize: 12,
+                          height: 1.35,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ),
               ],
             );
           },
@@ -172,6 +201,17 @@ class _Now extends StatelessWidget {
             style: const TextStyle(color: ChronoColors.muted, fontSize: 13),
           ),
         ],
+        if (controller.syncLog.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            controller.syncLog.last,
+            style: const TextStyle(
+              color: ChronoColors.muted,
+              fontSize: 12,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -195,7 +235,7 @@ class _SyncPill extends StatelessWidget {
         child: InkWell(
           onTap: controller.syncing
               ? null
-              : () => controller.flush(interactive: true),
+              : () => controller.flush(interactive: true, source: 'pill'),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             child: Text(

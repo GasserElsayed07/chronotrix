@@ -27,6 +27,25 @@ object StatusChannel {
     val isUiAttached: Boolean
         get() = uiChannel != null
 
+    /**
+     * True only while the home screen is in front.
+     *
+     * The Flutter engine stays attached after you leave the app, but Android
+     * pauses it, so a method call sent then waits until the app is opened.
+     * Callers that must upload immediately use [uiResumed] and fall back to
+     * [BackgroundSync] when this is false.
+     */
+    var uiResumed: Boolean = false
+        private set
+
+    fun onUiResume() {
+        uiResumed = true
+    }
+
+    fun onUiPause() {
+        uiResumed = false
+    }
+
     fun attach(activity: MainActivity, engine: FlutterEngine) {
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, NAME)
         channel.setMethodCallHandler { call, result ->
@@ -38,11 +57,12 @@ object StatusChannel {
     fun detach() {
         uiChannel?.setMethodCallHandler(null)
         uiChannel = null
+        uiResumed = false
     }
 
-    fun notifyUiReload() {
+    fun notifyUiReload(source: String = "phone") {
         mainHandler.post {
-            uiChannel?.invokeMethod("reload", null)
+            uiChannel?.invokeMethod("reload", source)
         }
     }
 

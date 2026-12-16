@@ -60,5 +60,14 @@ class OmnitrixActivity : FlutterActivity() {
     override fun onDestroy() {
         super.onDestroy()
         OmnitrixBubble.sync(applicationContext)
+        // The dial's engine is gone. If its upload did not finish, the
+        // background engine (or the home screen, when that screen is in
+        // front) uploads the row without waiting for the app to be opened.
+        SyncLog.append(applicationContext, "dial", "Dial closed.")
+        if (StatusChannel.uiResumed) {
+            StatusChannel.notifyUiReload("dial")
+        } else {
+            BackgroundSync.kick(applicationContext)
+        }
     }
 }

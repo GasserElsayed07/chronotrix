@@ -26,8 +26,11 @@ class FreeReceiver : BroadcastReceiver() {
         StatusNotification.show(context)
         OmnitrixBubble.refresh(context)
         StatusService.start(context)
-        if (StatusChannel.isUiAttached) {
-            StatusChannel.notifyUiReload()
+        SyncLog.append(context, "free", "Saved Free. $pending waiting.")
+        // The home screen's engine is paused while the app is in the
+        // background, so a reload sent then would wait until the app opens.
+        if (StatusChannel.uiResumed) {
+            StatusChannel.notifyUiReload("free")
         } else {
             BackgroundSync.kick(context)
         }

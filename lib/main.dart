@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'app_controller.dart';
+import 'sync/sync_log.dart';
 import 'sync/sync_service.dart';
 import 'ui/home_page.dart';
 import 'ui/omnitrix_page.dart';
@@ -24,7 +25,7 @@ Future<void> main() async {
 @pragma('vm:entry-point')
 void callbackDispatcher() {
   Workmanager().executeTask((taskName, inputData) async {
-    final result = await SyncService().flush();
+    final result = await SyncService().flush(source: 'retry');
     // false tells Android to retry with the backoff we registered.
     return result != SyncResult.queued;
   });
@@ -37,7 +38,29 @@ void callbackDispatcher() {
 Future<void> backgroundSync() async {
   WidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.mangawy.chronotrix/status');
-  Future<void> run() => SyncService().flush();
+  var busy = false;
+  var again = false;
+
+  // One upload at a time. A second kick that arrives mid-upload runs after
+  // it, so a row written during the first attempt is not left behind.
+  Future<void> run() async {
+    if (busy) {
+      again = true;
+      return;
+    }
+    busy = true;
+    try {
+      do {
+        again = false;
+        await SyncService().flush(source: 'background');
+      } while (again);
+    } catch (error) {
+      await SyncLog().add('background', 'Sync stopped (${error.runtimeType}).');
+    } finally {
+      busy = false;
+    }
+  }
+
   channel.setMethodCallHandler((call) async {
     if (call.method == 'sync') await run();
   });
