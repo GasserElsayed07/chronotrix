@@ -77,10 +77,16 @@ class MeApi {
     );
 
     if (syncResponse.statusCode == 200) {
-      return UploadResult.accepted(_acceptedIds(syncResponse.body, events));
+      return UploadResult.accepted(
+        _acceptedIds(syncResponse.body, events),
+        note: 'Server answered 200 on sync.',
+      );
     }
     if (syncResponse.statusCode != 404) {
-      return UploadResult.failed(syncResponse.statusCode);
+      return UploadResult.failed(
+        syncResponse.statusCode,
+        note: 'sync route answered ${syncResponse.statusCode}',
+      );
     }
 
     final latest = events.last;
@@ -96,9 +102,16 @@ class MeApi {
       ),
     );
     if (toggleResponse.statusCode >= 200 && toggleResponse.statusCode < 300) {
-      return UploadResult.accepted(events.map((event) => event.id).toList());
+      return UploadResult.accepted(
+        events.map((event) => event.id).toList(),
+        note:
+            'Sync route missing. Toggle answered ${toggleResponse.statusCode}.',
+      );
     }
-    return UploadResult.failed(toggleResponse.statusCode);
+    return UploadResult.failed(
+      toggleResponse.statusCode,
+      note: 'Sync route missing. Toggle answered ${toggleResponse.statusCode}.',
+    );
   }
 
   /// Used by the settings sheet. Returns a short sentence, never a stack trace.
@@ -181,21 +194,32 @@ class StatusPull {
 }
 
 class UploadResult {
-  const UploadResult._({required this.acceptedIds, required this.statusCode});
+  const UploadResult._({
+    required this.acceptedIds,
+    required this.statusCode,
+    this.note,
+  });
 
   final List<String>? acceptedIds;
   final int statusCode;
+
+  /// Short description for the on-phone sync log. Never includes the API key.
+  final String? note;
 
   bool get ok => acceptedIds != null;
 
   /// 401 and 400 will not start working just by retrying.
   bool get shouldRetry => statusCode == 0 || statusCode >= 500;
 
-  factory UploadResult.accepted(List<String> ids) {
-    return UploadResult._(acceptedIds: ids, statusCode: 200);
+  factory UploadResult.accepted(List<String> ids, {String? note}) {
+    return UploadResult._(acceptedIds: ids, statusCode: 200, note: note);
   }
 
-  factory UploadResult.failed(int statusCode) {
-    return UploadResult._(acceptedIds: null, statusCode: statusCode);
+  factory UploadResult.failed(int statusCode, {String? note}) {
+    return UploadResult._(
+      acceptedIds: null,
+      statusCode: statusCode,
+      note: note,
+    );
   }
 }
