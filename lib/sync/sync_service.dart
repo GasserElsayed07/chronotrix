@@ -6,14 +6,21 @@ import '../data/event_db.dart';
 import '../data/settings_store.dart';
 import '../notify/status_bridge.dart';
 import 'me_api.dart';
+import 'sync_log.dart';
 
 /// Copies unsynced rows to Mind Extension, then refreshes the notification.
 ///
-/// Called from three places, all of which end up here:
-/// 1. The screen, right after a tap.
-/// 2. The headless Dart entry (`backgroundSync` in main.dart) after the
-///    Free button runs while the screen is closed.
-/// 3. WorkManager, which retries later if the phone was offline.
+/// Called from:
+/// 1. The screen, right after a tap, and again when the app comes forward.
+/// 2. The dial, before its window closes.
+/// 3. The headless Dart entry (`backgroundSync` in main.dart) when the
+///    screen is not in front. Android starts that when the network comes
+///    back, when the dial closes, and after the Free button.
+/// 4. WorkManager, which retries later if the upload itself failed.
+///
+/// A connectivity reading of "offline" does not skip the upload. That
+/// reading is often wrong while the phone can still reach the server, and
+/// skipping it left the row pending until the app was opened.
 ///
 /// A failure never throws to the notification. The row simply stays unsynced.
 class SyncService {
@@ -23,23 +30,44 @@ class SyncService {
     MeApi? api,
     StatusBridge? bridge,
     Connectivity? connectivity,
+    SyncLog? log,
+    this.looksOnline,
+    Future<void> Function()? scheduleRetry,
   }) : _settingsStore = settings ?? SettingsStore(),
        _api = api ?? MeApi(),
        _bridge = bridge ?? StatusBridge(),
-       _connectivity = connectivity ?? Connectivity();
+       _connectivity = connectivity ?? Connectivity(),
+       _log = log ?? SyncLog(),
+       _scheduleRetry = scheduleRetry ?? SyncService.scheduleRetry;
 
   final EventDb? database;
   final SettingsStore _settingsStore;
   final MeApi _api;
   final StatusBridge _bridge;
   final Connectivity _connectivity;
+  final SyncLog _log;
+
+  /// Test seam. Null uses the real connectivity plugin.
+  final Future<bool> Function()? looksOnline;
+
+  final Future<void> Function() _scheduleRetry;
 
   static const taskName = 'sync';
   static const uniqueName = 'chronotrix-sync';
 
   Future<EventDb> _db() async => database ?? await EventDb.open();
 
-  Future<SyncResult> flush() async {
+  Future<SyncResult> flush({String source = 'sync'}) async {
+    try {
+      return await _flush(source);
+    } catch (error) {
+      await _log.add(source, 'Sync stopped (${_safeError(error)}).');
+      await _queueRetry(source);
+      return SyncResult.queued;
+    }
+  }
+
+  Future<SyncResult> _flush(String source) async {
     final db = await _db();
     final settings = await _settingsStore.read();
     final waiting = await db.unsynced();
@@ -49,26 +77,48 @@ class SyncService {
       return SyncResult.nothingToDo;
     }
     if (!settings.isComplete) {
+      await _log.add(
+        source,
+        'Not uploaded. Server settings are missing. ${waiting.length} waiting.',
+      );
       await _refreshNotification(db);
       return SyncResult.notConfigured;
     }
-    if (!await _looksOnline()) {
-      await scheduleRetry();
-      await _refreshNotification(db);
-      return SyncResult.queued;
-    }
+
+    final link = await _linkLabel();
+    await _log.add(
+      source,
+      'Trying upload. ${waiting.length} waiting. Link check: $link.',
+    );
 
     final upload = await _tryUpload(settings, waiting);
     if (upload.ok) {
       await db.markSynced(upload.acceptedIds!);
+      final note = upload.note;
+      await _log.add(
+        source,
+        note == null
+            ? 'Uploaded ${upload.acceptedIds!.length}.'
+            : 'Uploaded ${upload.acceptedIds!.length}. $note',
+      );
       await _refreshNotification(db);
       return SyncResult.synced;
     }
+
+    final why = upload.note ?? 'status ${upload.statusCode}';
     if (upload.shouldRetry) {
-      await scheduleRetry();
+      await _log.add(
+        source,
+        'Upload failed ($why). ${waiting.length} still waiting.',
+      );
+      await _queueRetry(source);
       await _refreshNotification(db);
       return SyncResult.queued;
     }
+    await _log.add(
+      source,
+      'Server rejected the upload ($why). ${waiting.length} still waiting.',
+    );
     await _refreshNotification(db);
     return SyncResult.rejected;
   }
@@ -77,21 +127,38 @@ class SyncService {
   ///
   /// This is how a switch made on the website shows up on the phone.
   /// If the phone still has unsynced taps, those win and we do not pull.
-  Future<void> pullIfCaughtUp() async {
+  Future<void> pullIfCaughtUp({String source = 'open'}) async {
     final db = await _db();
     if (await db.pendingCount() > 0) return;
     final settings = await _settingsStore.read();
-    if (!settings.isComplete || !await _looksOnline()) return;
+    if (!settings.isComplete) return;
 
+    final link = await _linkLabel();
     final StatusPull pull;
     try {
       pull = await _api.fetchStatus(settings);
-    } catch (_) {
+    } catch (error) {
+      if (link != 'offline') {
+        await _log.add(
+          source,
+          'Could not pull server state (${_safeError(error)}).',
+        );
+      }
       return;
     }
     final state = pull.state;
     final since = pull.since;
-    if (state == null || since == null) return;
+    if (state == null || since == null) {
+      if (link != 'offline' &&
+          pull.statusCode != null &&
+          pull.statusCode != 200) {
+        await _log.add(
+          source,
+          'Could not pull server state (status ${pull.statusCode}).',
+        );
+      }
+      return;
+    }
 
     DateTime serverSince;
     try {
@@ -106,6 +173,7 @@ class SyncService {
     if (local != null && !serverSince.isAfter(local.time)) return;
 
     await db.insertFromServer(state: state, timestamp: since);
+    await _log.add(source, 'Pulled server state.');
     await _refreshNotification(db);
   }
 
@@ -115,18 +183,38 @@ class SyncService {
   ) async {
     try {
       return await _api.upload(settings, waiting);
-    } catch (_) {
-      return UploadResult.failed(0);
+    } catch (error) {
+      return UploadResult.failed(0, note: _safeError(error));
     }
   }
 
-  Future<bool> _looksOnline() async {
+  /// A label for the log. Never decides whether to upload.
+  Future<String> _linkLabel() async {
+    final override = looksOnline;
+    if (override != null) {
+      return await override() ? 'up' : 'offline';
+    }
     try {
       final results = await _connectivity.checkConnectivity();
-      return results.any((result) => result != ConnectivityResult.none);
-    } catch (_) {
-      // If we can't tell, try the request. A failure just stays queued.
-      return true;
+      if (results.isEmpty) return 'unknown';
+      final names = results.map((result) => result.name).toSet();
+      final online = names.where((name) => name != 'none').toList();
+      if (online.isEmpty) return 'offline';
+      return online.join(', ');
+    } catch (error) {
+      return 'unknown (${error.runtimeType})';
+    }
+  }
+
+  Future<void> _queueRetry(String source) async {
+    try {
+      await _scheduleRetry();
+      await _log.add(source, 'Will retry when internet is back.');
+    } catch (error) {
+      await _log.add(
+        source,
+        'Could not schedule a retry (${error.runtimeType}).',
+      );
     }
   }
 
@@ -144,6 +232,18 @@ class SyncService {
     } catch (_) {
       // The notification bridge only exists on Android. Tests can skip it.
     }
+  }
+
+  static String _safeError(Object error) {
+    final type = error.runtimeType.toString();
+    final text = error
+        .toString()
+        .replaceAll(RegExp(r'https?://\S+'), 'server')
+        .replaceAll('\n', ' ')
+        .trim();
+    if (text.isEmpty || text == type) return type;
+    final trimmed = text.length > 120 ? '${text.substring(0, 120)}…' : text;
+    return '$type: $trimmed';
   }
 
   static Future<void> scheduleRetry() {

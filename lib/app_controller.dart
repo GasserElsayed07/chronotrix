@@ -8,6 +8,7 @@ import 'data/settings_store.dart';
 import 'notify/status_bridge.dart';
 import 'states.dart';
 import 'sync/me_api.dart';
+import 'sync/sync_log.dart';
 import 'sync/sync_service.dart';
 
 /// The object the screen talks to.
@@ -55,6 +56,7 @@ class AppController extends ChangeNotifier {
   AppSettings settings = const AppSettings(baseUrl: '', apiKey: '');
   ActivityEvent? current;
   List<ActivityEvent> recent = const [];
+  List<String> syncLog = const [];
 
   Future<EventDb> _db() async {
     return _database ??= await EventDb.open();
@@ -71,7 +73,7 @@ class AppController extends ChangeNotifier {
   /// Called once from the app widget, after the first frame exists.
   Future<void> start() async {
     _bridge.listen(
-      onReload: onNativeChange,
+      onReload: (source) => onNativeChange(source),
       onOpenPicker: openPickerFromNotification,
       onOpenOmnitrix: openOmnitrixFromBubble,
     );
@@ -93,13 +95,16 @@ class AppController extends ChangeNotifier {
     if (openOmnitrix) openOmnitrixFromBubble();
     await _sync.pullIfCaughtUp();
     await reloadFromPhone();
-    unawaited(flush(interactive: false));
+    unawaited(flush(interactive: false, source: 'open'));
   }
 
-  /// Android inserted a row (the Free button) while this screen was open.
-  Future<void> onNativeChange() async {
+  /// Android changed something while this screen was in front.
+  ///
+  /// [source] is who asked: the Free button, the network callback, or the
+  /// dial closing. It is only used in the on-phone sync log.
+  Future<void> onNativeChange(String source) async {
     await reloadFromPhone();
-    await flush(interactive: false);
+    await flush(source: source);
   }
 
   /// Re-reads SQLite. Used after our own taps and after Android inserts one.
@@ -108,13 +113,17 @@ class AppController extends ChangeNotifier {
     current = await db.latest();
     recent = await db.recent();
     pending = await db.pendingCount();
+    syncLog = await SyncLog().read();
     await _pushNotification();
     notifyListeners();
   }
 
   /// Saves the switch locally and returns as soon as the screen and the
-  /// notification show it. Uploading happens after that, without blocking the tap.
-  Future<void> switchTo(String slug) async {
+  /// notification show it. Uploading happens after that.
+  ///
+  /// The home screen does not wait for the upload. The dial does
+  /// ([waitForSync]), because closing that window kills the upload with it.
+  Future<void> switchTo(String slug, {bool waitForSync = false}) async {
     var changed = false;
     await _write(() async {
       if (!ActivityStates.isKnown(slug) || current?.state == slug) return;
@@ -123,21 +132,29 @@ class AppController extends ChangeNotifier {
       await reloadFromPhone();
       changed = true;
     });
-    if (changed) unawaited(flush(interactive: false));
+    if (!changed) {
+      if (waitForSync) await flush(interactive: false, source: 'dial');
+      return;
+    }
+    final upload = flush(
+      interactive: false,
+      source: waitForSync ? 'dial' : 'tap',
+    );
+    if (waitForSync) await upload;
   }
 
-  Future<void> flush({required bool interactive}) {
+  Future<void> flush({bool interactive = false, String source = 'tap'}) {
     final run = _syncs.then((_) async {
       syncing = true;
       if (interactive) notifyListeners();
-      await _flushBody();
+      await _flushBody(source);
     });
     _syncs = run.catchError((Object _) {});
     return run;
   }
 
-  Future<void> _flushBody() async {
-    final result = await _sync.flush();
+  Future<void> _flushBody(String source) async {
+    final result = await _sync.flush(source: source);
     note = _noteFor(result);
     syncing = false;
     await reloadFromPhone();
@@ -157,8 +174,8 @@ class AppController extends ChangeNotifier {
     );
     await _settingsStore.write(settings);
     notifyListeners();
-    await _sync.pullIfCaughtUp();
-    await flush(interactive: true);
+    await _sync.pullIfCaughtUp(source: 'settings');
+    await flush(interactive: true, source: 'settings');
   }
 
   Future<void> setNotificationEnabled(bool enabled) async {
@@ -214,7 +231,10 @@ class AppController extends ChangeNotifier {
   /// the bubble's dial closes. Re-reads the database so a choice made on
   /// that dial shows up here.
   Future<void> onAppResumed() async {
-    if (ready) await reloadFromPhone();
+    if (ready) {
+      await reloadFromPhone();
+      await flush(source: 'resume');
+    }
     overlayGranted = await _bridge.canDrawOverlays();
     if (_bubbleWanted && overlayGranted) {
       bubbleEnabled = true;

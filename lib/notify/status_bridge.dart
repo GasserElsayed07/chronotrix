@@ -18,21 +18,24 @@ class StatusBridge {
   /// [onReload] runs when Android inserted a row itself (the Free button).
   /// [onOpenPicker] runs when the notification's Switch button is tapped.
   void listen({
-    required Future<void> Function() onReload,
+    required Future<void> Function(String source) onReload,
     required void Function() onOpenPicker,
     required void Function() onOpenOmnitrix,
   }) {
     _channel.setMethodCallHandler((call) async {
       switch (call.method) {
         case 'reload':
-          await onReload();
+          final source = call.arguments is String
+              ? call.arguments as String
+              : 'phone';
+          await onReload(source);
         case 'openPicker':
           onOpenPicker();
         case 'openOmnitrix':
           onOpenOmnitrix();
         case 'sync':
           // Used by the headless engine, not the visible app.
-          await onReload();
+          await onReload('phone');
       }
     });
   }

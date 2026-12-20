@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -167,7 +168,16 @@ class _OmnitrixPageState extends State<OmnitrixPage>
     HapticFeedback.mediumImpact();
     await _lock.forward();
     if (!mounted) return;
-    await widget.controller.switchTo(ActivityStates.all[_selected].slug);
+    try {
+      // Wait for the upload, but not for a dead network. Closing this
+      // window kills this engine, and Android then uploads whatever is
+      // still pending from the service that watches the network.
+      await widget.controller
+          .switchTo(ActivityStates.all[_selected].slug, waitForSync: true)
+          .timeout(const Duration(seconds: 8));
+    } on TimeoutException {
+      // The row is already saved. The background upload takes it from here.
+    }
     if (!mounted) return;
     await _leave();
   }
