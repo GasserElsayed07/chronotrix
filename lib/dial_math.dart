@@ -44,3 +44,22 @@ double snapDelta({required double rotation, required int count}) {
   final selected = selectedIndex(rotation: rotation, count: count);
   return wrapAngle(-selected * slice - rotation);
 }
+
+/// Turn [index] onto the marker by rotating only anti-clockwise.
+///
+/// The result is zero or negative, and its size is less than one full turn.
+/// A face that is one step clockwise still travels the long way around,
+/// because the dial always turns anti-clockwise to the tapped state.
+double antiClockwiseDelta({
+  required double rotation,
+  required int index,
+  required int count,
+}) {
+  final slice = 2 * math.pi / count;
+  final target = -index * slice;
+  var delta = (target - rotation) % (2 * math.pi);
+  if (delta > 0) delta -= 2 * math.pi;
+  // A full turn the long way is the same face. Stay put.
+  if (delta <= -2 * math.pi + 1e-9) return 0;
+  return delta;
+}

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -11,9 +10,10 @@ import 'theme.dart';
 
 /// The pop-up dial.
 ///
-/// Drag anywhere on the watch to rotate the faces. The state under the
-/// marker at the top is the one that will be saved. Press the square in
-/// the middle to lock it in.
+/// Drag anywhere on the watch to rotate the faces, or tap a face to turn
+/// the dial anti-clockwise until that face is under the marker. The face
+/// under the marker is the one that will be saved. Press the square in
+/// the middle to lock it in. A tap on a face only selects it.
 class OmnitrixPage extends StatefulWidget {
   const OmnitrixPage({
     super.key,
@@ -48,6 +48,10 @@ class _OmnitrixPageState extends State<OmnitrixPage>
   late final AnimationController _glide;
   var _glideFrom = 0.0;
   var _glideDelta = 0.0;
+
+  /// Where a turn in progress is heading. A press on the center finishes
+  /// that turn before it switches, even if the finger stopped the animation.
+  double? _pendingTurn;
 
   double get _slice => 2 * math.pi / _count;
 
@@ -96,17 +100,48 @@ class _OmnitrixPageState extends State<OmnitrixPage>
   void _onGlide() {
     final t = Curves.easeOutCubic.transform(_glide.value);
     _applyRotation(_glideFrom + _glideDelta * t, haptic: false);
+    if (_glide.isCompleted) _pendingTurn = null;
   }
 
   void _snap() {
-    final delta = snapDelta(rotation: _rotation.value, count: _count);
+    _turnBy(snapDelta(rotation: _rotation.value, count: _count));
+  }
+
+  /// Turns the dial so [index] sits under the marker, always anti-clockwise.
+  void _selectIndex(int index) {
+    final delta = antiClockwiseDelta(
+      rotation: _rotation.value,
+      index: index,
+      count: _count,
+    );
+    if (delta.abs() < 0.0005) return;
+    HapticFeedback.selectionClick();
+    _turnBy(delta);
+  }
+
+  void _turnBy(double delta) {
     if (delta.abs() < 0.0005) {
       _applyRotation(_rotation.value + delta, haptic: false);
       return;
     }
     _glideFrom = _rotation.value;
     _glideDelta = delta;
+    _pendingTurn = _glideFrom + delta;
+    // A longer anti-clockwise turn takes longer, so the speed stays even.
+    final turn = delta.abs() / (2 * math.pi);
+    _glide.duration = Duration(
+      milliseconds: (240 + 640 * turn).round().clamp(240, 880),
+    );
     _glide.forward(from: 0);
+  }
+
+  /// Stops a turn in progress on the face it was heading for.
+  void _finishTurn() {
+    final target = _pendingTurn;
+    if (target == null) return;
+    if (_glide.isAnimating) _glide.stop();
+    _pendingTurn = null;
+    _applyRotation(target, haptic: false);
   }
 
   /// The center square is drawn on a 64-pixel grid, inset by the padding.
@@ -120,6 +155,35 @@ class _OmnitrixPageState extends State<OmnitrixPage>
         (local.dy - center.dy).abs() <= core / 2;
   }
 
+  /// The face whose icon is under [local], or null when the tap missed.
+  ///
+  /// [local] is in the dial's own coordinates, including the padding.
+  int? _stateAt(Offset local) {
+    final box = _dialKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return null;
+    final side = box.size.shortestSide - 56;
+    if (side <= 0) return null;
+    final center = box.size.center(Offset.zero);
+    final radius = side * 18 / 64;
+    final iconSize = side * 0.10;
+    final hit = math.max(iconSize * 1.7, 28.0);
+    int? best;
+    var bestDistance = hit;
+    for (var i = 0; i < _count; i++) {
+      final angle = -math.pi / 2 + i * _slice + _rotation.value;
+      final icon = Offset(
+        center.dx + math.cos(angle) * radius,
+        center.dy + math.sin(angle) * radius,
+      );
+      final distance = (local - icon).distance;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = i;
+      }
+    }
+    return best;
+  }
+
   void _onPointerDown(PointerDownEvent event) {
     if (_locking) return;
     if (_glide.isAnimating) _glide.stop();
@@ -131,7 +195,11 @@ class _OmnitrixPageState extends State<OmnitrixPage>
   void _onPointerMove(PointerMoveEvent event) {
     if (!_tracking || _locking) return;
     final local = event.localPosition;
-    if ((local - _lastPoint).distance > 6) _dragged = true;
+    if ((local - _lastPoint).distance > 6) {
+      _dragged = true;
+      // The finger took over. Do not jump back to the turn's target.
+      _pendingTurn = null;
+    }
     final box = _dialKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
     final center = box.size.center(Offset.zero);
@@ -159,25 +227,30 @@ class _OmnitrixPageState extends State<OmnitrixPage>
       _confirm();
       return;
     }
+    if (!_dragged) {
+      final tapped = _stateAt(event.localPosition);
+      if (tapped != null) {
+        _selectIndex(tapped);
+        return;
+      }
+    }
     _snap();
   }
 
   Future<void> _confirm() async {
     if (_locking) return;
+    _finishTurn();
     setState(() => _locking = true);
     HapticFeedback.mediumImpact();
     await _lock.forward();
     if (!mounted) return;
-    try {
-      // Wait for the upload, but not for a dead network. Closing this
-      // window kills this engine, and Android then uploads whatever is
-      // still pending from the service that watches the network.
-      await widget.controller
-          .switchTo(ActivityStates.all[_selected].slug, waitForSync: true)
-          .timeout(const Duration(seconds: 8));
-    } on TimeoutException {
-      // The row is already saved. The background upload takes it from here.
-    }
+    // Save and close now. Waiting for the server is what froze the dial
+    // while the phone was online. The row is already on the phone, and
+    // closing this window starts the background upload if it is still pending.
+    await widget.controller.switchTo(
+      ActivityStates.all[_selected].slug,
+      source: 'dial',
+    );
     if (!mounted) return;
     await _leave();
   }
@@ -194,26 +267,22 @@ class _OmnitrixPageState extends State<OmnitrixPage>
   }
 
   /// One icon per state, standing upright while the ring turns under them.
-  Widget _faces(double side, double rotation) {
+  ///
+  /// Each icon keeps its own widget and only changes a transform, so a turn
+  /// does not rebuild and lay the icons out again on every pointer move.
+  Widget _faces(double side) {
     final radius = side * 18 / 64;
     final iconSize = side * 0.10;
     final selectedSize = side * 0.16;
-    final selected = selectedIndex(rotation: rotation, count: _count);
+    final selected = _lastIndex;
     return Stack(
+      fit: StackFit.expand,
+      alignment: Alignment.center,
       clipBehavior: Clip.none,
       children: [
         for (var i = 0; i < _count; i++)
-          Positioned(
-            left:
-                side / 2 +
-                math.cos(-math.pi / 2 + i * _slice + rotation) * radius -
-                iconSize / 2,
-            top:
-                side / 2 +
-                math.sin(-math.pi / 2 + i * _slice + rotation) * radius -
-                iconSize / 2,
-            width: iconSize,
-            height: iconSize,
+          ValueListenableBuilder<double>(
+            valueListenable: _rotation,
             child: Icon(
               iconForState(ActivityStates.all[i].slug),
               size: iconSize,
@@ -221,17 +290,21 @@ class _OmnitrixPageState extends State<OmnitrixPage>
                   ? const Color(0xFFE9D5FF)
                   : const Color(0xFFA855F7),
             ),
+            builder: (context, rotation, child) {
+              final angle = -math.pi / 2 + i * _slice + rotation;
+              return Transform.translate(
+                offset: Offset(
+                  math.cos(angle) * radius,
+                  math.sin(angle) * radius,
+                ),
+                child: child,
+              );
+            },
           ),
-        Positioned(
-          left: side / 2 - selectedSize / 2,
-          top: side / 2 - selectedSize / 2,
-          width: selectedSize,
-          height: selectedSize,
-          child: Icon(
-            iconForState(ActivityStates.all[selected].slug),
-            size: selectedSize,
-            color: const Color(0xFFE9D5FF),
-          ),
+        Icon(
+          iconForState(ActivityStates.all[selected].slug),
+          size: selectedSize,
+          color: const Color(0xFFE9D5FF),
         ),
       ],
     );
@@ -260,7 +333,15 @@ class _OmnitrixPageState extends State<OmnitrixPage>
               onPointerDown: _onPointerDown,
               onPointerMove: _onPointerMove,
               onPointerUp: _onPointerUp,
-              onPointerCancel: (_) => _tracking = false,
+              onPointerCancel: (_) {
+                if (!_tracking) return;
+                _tracking = false;
+                if (_pendingTurn != null) {
+                  _finishTurn();
+                } else if (_dragged) {
+                  _snap();
+                }
+              },
               child: AspectRatio(
                 key: _dialKey,
                 aspectRatio: 1,
@@ -271,19 +352,25 @@ class _OmnitrixPageState extends State<OmnitrixPage>
                       final side = constraints.maxWidth;
                       return Stack(
                         children: [
-                          CustomPaint(
-                            painter: _DialPainter(lock: _lock.value),
-                            child: const SizedBox.expand(),
+                          // The ring is thousands of pixel cells. Without
+                          // its own layer, every turn of the icons redraws
+                          // it, and the first seconds of a drag hitch until
+                          // that picture is cached.
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _DialPainter(lock: _lock.value),
+                              isComplex: true,
+                              willChange: false,
+                              child: const SizedBox.expand(),
+                            ),
                           ),
                           // Icons are pictures only. The listener above
                           // them is what receives the drag and the press.
-                          // Listening here, instead of rebuilding the page,
-                          // is what keeps the first frames of a drag smooth.
-                          IgnorePointer(
-                            child: ValueListenableBuilder<double>(
-                              valueListenable: _rotation,
-                              builder: (context, rotation, _) =>
-                                  _faces(side, rotation),
+                          // Their own layer keeps a turn from redrawing
+                          // the ring underneath.
+                          RepaintBoundary(
+                            child: IgnorePointer(
+                              child: SizedBox.expand(child: _faces(side)),
                             ),
                           ),
                         ],
@@ -297,7 +384,7 @@ class _OmnitrixPageState extends State<OmnitrixPage>
             PixelText(state.label.toUpperCase(), scale: 3),
             const SizedBox(height: 8),
             const PixelText(
-              'TURN  THEN  PRESS',
+              'TURN  OR  TAP  THEN  PRESS',
               scale: 2,
               color: Color(0xFF6D28D9),
             ),

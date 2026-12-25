@@ -61,4 +61,32 @@ void main() {
     expect(delta, closeTo(-0.2, 1e-9));
     expect(wrapAngle(rotation + delta), closeTo(0, 1e-9));
   });
+
+  test('a tapped face turns anti-clockwise onto the marker', () {
+    final delta = antiClockwiseDelta(rotation: 0, index: 1, count: count);
+
+    expect(delta, closeTo(-slice, 1e-9));
+    expect(selectedIndex(rotation: delta, count: count), 1);
+  });
+
+  test('a face one step clockwise still turns the long way anti-clockwise', () {
+    final delta = antiClockwiseDelta(
+      rotation: 0,
+      index: count - 1,
+      count: count,
+    );
+
+    expect(delta, lessThan(0));
+    expect(delta, closeTo(-(count - 1) * slice, 1e-9));
+    expect(delta.abs(), greaterThan(math.pi));
+    expect(selectedIndex(rotation: delta, count: count), count - 1);
+  });
+
+  test('the face already under the marker does not turn', () {
+    final rotation = -3 * slice;
+    expect(
+      antiClockwiseDelta(rotation: rotation, index: 3, count: count),
+      closeTo(0, 1e-9),
+    );
+  });
 }

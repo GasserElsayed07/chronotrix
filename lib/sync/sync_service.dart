@@ -12,7 +12,9 @@ import 'sync_log.dart';
 ///
 /// Called from:
 /// 1. The screen, right after a tap, and again when the app comes forward.
-/// 2. The dial, before its window closes.
+/// 2. The dial, as soon as the switch is saved. Closing the dial does not
+///    wait for that upload. If the window is gone first, Android uploads
+///    whatever is still pending.
 /// 3. The headless Dart entry (`backgroundSync` in main.dart) when the
 ///    screen is not in front. Android starts that when the network comes
 ///    back, when the dial closes, and after the Free button.
