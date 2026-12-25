@@ -119,11 +119,11 @@ class AppController extends ChangeNotifier {
   }
 
   /// Saves the switch locally and returns as soon as the screen and the
-  /// notification show it. Uploading happens after that.
-  ///
-  /// The home screen does not wait for the upload. The dial does
-  /// ([waitForSync]), because closing that window kills the upload with it.
-  Future<void> switchTo(String slug, {bool waitForSync = false}) async {
+  /// notification show it. Uploading happens after that, and the caller
+  /// does not wait for the server. The dial can close while that upload
+  /// is still in flight: Android starts a background upload for any row
+  /// that is still pending when the dial window goes away.
+  Future<void> switchTo(String slug, {String source = 'tap'}) async {
     var changed = false;
     await _write(() async {
       if (!ActivityStates.isKnown(slug) || current?.state == slug) return;
@@ -132,15 +132,7 @@ class AppController extends ChangeNotifier {
       await reloadFromPhone();
       changed = true;
     });
-    if (!changed) {
-      if (waitForSync) await flush(interactive: false, source: 'dial');
-      return;
-    }
-    final upload = flush(
-      interactive: false,
-      source: waitForSync ? 'dial' : 'tap',
-    );
-    if (waitForSync) await upload;
+    if (changed) unawaited(flush(source: source));
   }
 
   Future<void> flush({bool interactive = false, String source = 'tap'}) {
