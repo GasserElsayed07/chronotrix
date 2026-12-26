@@ -61,7 +61,7 @@ jobs:
 
       - name: Release tag
         id: tag
-        run: echo "name=v1.0.0-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+        run: echo "name=v1.1.0-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - name: Publish
         uses: softprops/action-gh-release@v2
