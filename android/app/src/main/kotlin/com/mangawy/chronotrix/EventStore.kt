@@ -30,6 +30,7 @@ object EventStore {
         val state: String,
         val timestamp: String,
         val sinceMs: Long,
+        val detail: String? = null,
     )
 
     /** Inserts [state] unless the newest row is already that state. */
@@ -80,14 +81,20 @@ object EventStore {
 
     private fun latest(database: SQLiteDatabase): Latest? {
         database.rawQuery(
-            "SELECT state, timestamp FROM events ORDER BY timestamp DESC LIMIT 1",
+            "SELECT state, timestamp, detail FROM events ORDER BY timestamp DESC LIMIT 1",
             null,
         ).use { cursor ->
             if (!cursor.moveToFirst()) return null
             val state = cursor.getString(0)
             val timestamp = cursor.getString(1)
+            val detail =
+                if (cursor.columnCount > 2 && !cursor.isNull(2)) {
+                    cursor.getString(2)
+                } else {
+                    null
+                }
             val sinceMs = Instant.parse(timestamp).toEpochMilli()
-            return Latest(state, timestamp, sinceMs)
+            return Latest(state, timestamp, sinceMs, detail)
         }
     }
 
@@ -105,10 +112,22 @@ object EventStore {
               state TEXT NOT NULL,
               timestamp TEXT NOT NULL,
               synced INTEGER NOT NULL,
-              created_at TEXT NOT NULL
+              created_at TEXT NOT NULL,
+              detail TEXT
             )
             """.trimIndent(),
         )
+        // An older install created this table before Other existed.
+        database.rawQuery("PRAGMA table_info(events)", null).use { cursor ->
+            var hasDetail = false
+            val nameIndex = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameIndex) == "detail") hasDetail = true
+            }
+            if (!hasDetail) {
+                database.execSQL("ALTER TABLE events ADD COLUMN detail TEXT")
+            }
+        }
         return database
     }
 }

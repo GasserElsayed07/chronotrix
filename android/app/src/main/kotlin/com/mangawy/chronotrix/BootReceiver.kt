@@ -16,7 +16,9 @@ class BootReceiver : BroadcastReceiver() {
                 StatusPrefs.write(
                     context,
                     state = latest.state,
-                    label = StatusPrefs.labelFor(latest.state),
+                    label =
+                        latest.detail?.takeIf { latest.state == "other" && it.isNotBlank() }
+                            ?: StatusPrefs.labelFor(latest.state),
                     sinceMs = latest.sinceMs,
                     pending = EventStore.pendingCount(context),
                 )

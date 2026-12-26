@@ -16,6 +16,7 @@ object StatusPrefs {
     private const val LABEL = "label"
     private const val SINCE_MS = "since_ms"
     private const val PENDING = "pending"
+    private const val ICON = "icon"
     private const val BUBBLE = "bubble"
     private const val BUBBLE_X = "bubble_x"
     private const val BUBBLE_Y = "bubble_y"
@@ -26,6 +27,7 @@ object StatusPrefs {
         val sinceMs: Long,
         val pending: Int,
         val enabled: Boolean,
+        val icon: Int,
     )
 
     fun read(context: Context): Snapshot {
@@ -36,6 +38,7 @@ object StatusPrefs {
             sinceMs = prefs.getLong(SINCE_MS, 0L),
             pending = prefs.getInt(PENDING, 0),
             enabled = prefs.getBoolean(ENABLED, true),
+            icon = prefs.getInt(ICON, 0),
         )
     }
 
@@ -48,6 +51,7 @@ object StatusPrefs {
         sinceMs: Long,
         pending: Int,
         enabled: Boolean? = null,
+        icon: Int = 0,
     ) {
         val editor =
             context
@@ -57,6 +61,7 @@ object StatusPrefs {
                 .putString(LABEL, label)
                 .putLong(SINCE_MS, sinceMs)
                 .putInt(PENDING, pending)
+                .putInt(ICON, icon)
         if (enabled != null) editor.putBoolean(ENABLED, enabled)
         editor.apply()
     }
@@ -111,6 +116,7 @@ object StatusPrefs {
             "training" -> "Training"
             "sleep" -> "Sleep"
             "free" -> "Free"
+            "other" -> "Other"
             else ->
                 state
                     .split('_')

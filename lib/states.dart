@@ -29,7 +29,11 @@ class ActivityStates {
     ActivityStateOption('training', 'Training'),
     ActivityStateOption('sleep', 'Sleep'),
     ActivityStateOption('free', 'Free'),
+    ActivityStateOption('other', 'Other'),
   ];
+
+  /// Other is a vessel. The real name lives in the event detail.
+  static const other = 'other';
 
   static bool isKnown(String slug) => labelFor(slug) != null;
 
@@ -53,5 +57,14 @@ class ActivityStates {
                   '${part[0].toUpperCase()}${part.substring(1).toLowerCase()}',
             )
             .join(' ');
+  }
+
+  /// What the person sees. Other shows the custom title it is holding.
+  static String displayLabel(String state, [String? detail]) {
+    if (state == other) {
+      final title = detail?.trim() ?? '';
+      if (title.isNotEmpty) return title;
+    }
+    return labelOrSlug(state);
   }
 }

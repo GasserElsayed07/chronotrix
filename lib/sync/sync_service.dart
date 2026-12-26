@@ -174,7 +174,11 @@ class SyncService {
     final local = await db.latest();
     if (local != null && !serverSince.isAfter(local.time)) return;
 
-    await db.insertFromServer(state: state, timestamp: since);
+    await db.insertFromServer(
+      state: state,
+      timestamp: since,
+      detail: pull.detail,
+    );
     await _log.add(source, 'Pulled server state.');
     await _refreshNotification(db);
   }
@@ -227,6 +231,10 @@ class SyncService {
       await _bridge.push(
         StatusSnapshot.fromCurrent(
           state: latest?.state,
+          detail: latest?.detail,
+          icon: latest?.detail == null
+              ? null
+              : (await db.customByTitle(latest!.detail!))?.icon,
           since: latest?.time,
           pending: pending,
         ),

@@ -17,11 +17,9 @@ import '../states.dart';
 ///   with its own clock, so an offline event is recorded when it arrives,
 ///   not when it was tapped.
 ///
-/// `POST /api/activity/sync` is the route the companion plan asked for. It
-/// does not exist on the server yet. We try it first and, on 404, fall back
-/// to toggle. When the server grows that route, offline timestamps start
-/// working without an app update. The body we already send is:
-/// `{ events: [{ eventId, state, timestamp }] }`.
+/// `POST /api/activity/sync` is tried first. On 404 we fall back to toggle.
+/// The body is `{ events: [{ eventId, state, timestamp, detail }] }`.
+/// [detail] is the custom title when state is `other`.
 class MeApi {
   MeApi({http.Client? client}) : _client = client ?? http.Client();
 
@@ -45,7 +43,12 @@ class MeApi {
     if (state is! String || since is! String) {
       return StatusPull.failed(response.statusCode);
     }
-    return StatusPull.ok(state: state, since: since);
+    final detail = json['detail'];
+    return StatusPull.ok(
+      state: state,
+      since: since,
+      detail: detail is String ? detail : null,
+    );
   }
 
   /// Uploads [events] oldest-first. Returns which ids the server accepted.
@@ -70,6 +73,7 @@ class MeApi {
                 'eventId': event.id,
                 'state': event.state,
                 'timestamp': event.timestamp,
+                if (event.detail != null) 'detail': event.detail,
               },
           ],
         }),
@@ -98,6 +102,7 @@ class MeApi {
           'state': latest.state,
           'timestamp': latest.timestamp,
           'eventId': latest.id,
+          if (latest.detail != null) 'detail': latest.detail,
         }),
       ),
     );
@@ -123,7 +128,7 @@ class MeApi {
     try {
       final pull = await fetchStatus(settings);
       if (pull.state != null) {
-        final label = ActivityStates.labelOrSlug(pull.state!);
+        final label = ActivityStates.displayLabel(pull.state!, pull.detail);
         return 'Connected. Server says $label.';
       }
       if (pull.statusCode == 401) return 'The API key was rejected.';
@@ -178,14 +183,24 @@ class MeApi {
 }
 
 class StatusPull {
-  const StatusPull._({this.state, this.since, this.statusCode});
+  const StatusPull._({this.state, this.since, this.detail, this.statusCode});
 
   final String? state;
   final String? since;
+  final String? detail;
   final int? statusCode;
 
-  factory StatusPull.ok({required String state, required String since}) {
-    return StatusPull._(state: state, since: since, statusCode: 200);
+  factory StatusPull.ok({
+    required String state,
+    required String since,
+    String? detail,
+  }) {
+    return StatusPull._(
+      state: state,
+      since: since,
+      detail: detail,
+      statusCode: 200,
+    );
   }
 
   factory StatusPull.failed(int statusCode) {
