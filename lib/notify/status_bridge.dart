@@ -46,6 +46,7 @@ class StatusBridge {
       'label': snapshot.label,
       'sinceMs': snapshot.sinceMs,
       'pending': snapshot.pending,
+      'icon': snapshot.icon,
     };
     final enabled = snapshot.enabled;
     if (enabled != null) payload['enabled'] = enabled;
@@ -133,6 +134,7 @@ class StatusSnapshot {
     required this.label,
     required this.sinceMs,
     required this.pending,
+    this.icon = 0,
     this.enabled,
   });
 
@@ -140,6 +142,9 @@ class StatusSnapshot {
   final String label;
   final int sinceMs;
   final int pending;
+
+  /// Material icon code point for a custom Other state. 0 means use the slug.
+  final int icon;
 
   /// Null leaves the Android on/off switch alone. Sync uses that so a
   /// background upload cannot turn the notification back on.
@@ -149,14 +154,17 @@ class StatusSnapshot {
     required String? state,
     required DateTime? since,
     required int pending,
+    String? detail,
+    int? icon,
     bool? enabled,
   }) {
     final slug = state ?? 'free';
     return StatusSnapshot(
       state: slug,
-      label: ActivityStates.labelOrSlug(slug),
+      label: ActivityStates.displayLabel(slug, detail),
       sinceMs: since?.millisecondsSinceEpoch ?? 0,
       pending: pending,
+      icon: icon ?? 0,
       enabled: enabled,
     );
   }

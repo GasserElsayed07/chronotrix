@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app_controller.dart';
 import '../dial_math.dart';
 import '../states.dart';
+import 'add_state_dialog.dart';
+import 'custom_icons.dart';
 import 'theme.dart';
 
 /// The pop-up dial.
@@ -32,10 +34,24 @@ class OmnitrixPage extends StatefulWidget {
   State<OmnitrixPage> createState() => _OmnitrixPageState();
 }
 
+enum _FaceKind { builtIn, otherGate, custom, plus }
+
+class _Face {
+  const _Face({
+    required this.label,
+    required this.icon,
+    required this.kind,
+    this.detail,
+  });
+
+  final String label;
+  final IconData icon;
+  final _FaceKind kind;
+  final String? detail;
+}
+
 class _OmnitrixPageState extends State<OmnitrixPage>
     with TickerProviderStateMixin {
-  static const _count = 11;
-
   final _dialKey = GlobalKey();
 
   late final ValueNotifier<double> _rotation;
@@ -43,6 +59,8 @@ class _OmnitrixPageState extends State<OmnitrixPage>
   var _locking = false;
   var _tracking = false;
   var _dragged = false;
+  var _onOtherWheel = false;
+  var _adding = false;
   Offset _lastPoint = Offset.zero;
   late final AnimationController _lock;
   late final AnimationController _glide;
@@ -53,13 +71,50 @@ class _OmnitrixPageState extends State<OmnitrixPage>
   /// that turn before it switches, even if the finger stopped the animation.
   double? _pendingTurn;
 
+  /// After a tap turns Other under the marker, open the Other wheel.
+  var _openOtherWhenSettled = false;
+
+  List<_Face> get _faces {
+    if (_onOtherWheel) {
+      return [
+        for (final state in widget.controller.customs)
+          _Face(
+            label: state.title,
+            icon: iconFromCode(state.icon),
+            kind: _FaceKind.custom,
+            detail: state.title,
+          ),
+        const _Face(label: 'Add', icon: Icons.add, kind: _FaceKind.plus),
+      ];
+    }
+    return [
+      for (final state in ActivityStates.all)
+        _Face(
+          label: state.label,
+          icon: iconForState(state.slug),
+          kind: state.slug == ActivityStates.other
+              ? _FaceKind.otherGate
+              : _FaceKind.builtIn,
+        ),
+    ];
+  }
+
+  int get _count => _faces.length;
+
   double get _slice => 2 * math.pi / _count;
 
   int get _selected => selectedIndex(rotation: _rotation.value, count: _count);
 
+  _Face get _selectedFace {
+    final faces = _faces;
+    final index = _lastIndex.clamp(0, faces.length - 1);
+    return faces[index];
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_onController);
     final current = widget.controller.current?.state;
     final index = ActivityStates.all.indexWhere(
       (state) => state.slug == current,
@@ -77,8 +132,13 @@ class _OmnitrixPageState extends State<OmnitrixPage>
     )..addListener(_onGlide);
   }
 
+  void _onController() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    widget.controller.removeListener(_onController);
     _glide.removeListener(_onGlide);
     _glide.dispose();
     _lock.dispose();
@@ -100,7 +160,37 @@ class _OmnitrixPageState extends State<OmnitrixPage>
   void _onGlide() {
     final t = Curves.easeOutCubic.transform(_glide.value);
     _applyRotation(_glideFrom + _glideDelta * t, haptic: false);
-    if (_glide.isCompleted) _pendingTurn = null;
+    if (_glide.isCompleted) {
+      _pendingTurn = null;
+      if (_openOtherWhenSettled) {
+        _openOtherWhenSettled = false;
+        _enterOtherWheel();
+      }
+    }
+  }
+
+  void _enterOtherWheel() {
+    if (_onOtherWheel) return;
+    _glide.stop();
+    _pendingTurn = null;
+    _onOtherWheel = true;
+    _lastIndex = 0;
+    _rotation.value = 0;
+    if (mounted) setState(() {});
+  }
+
+  void _leaveOtherWheel() {
+    if (!_onOtherWheel) return;
+    _glide.stop();
+    _pendingTurn = null;
+    _onOtherWheel = false;
+    final other = ActivityStates.all.indexWhere(
+      (state) => state.slug == ActivityStates.other,
+    );
+    final index = other < 0 ? 0 : other;
+    _lastIndex = index;
+    _rotation.value = -index * (2 * math.pi / ActivityStates.all.length);
+    if (mounted) setState(() {});
   }
 
   void _snap() {
@@ -230,16 +320,73 @@ class _OmnitrixPageState extends State<OmnitrixPage>
     if (!_dragged) {
       final tapped = _stateAt(event.localPosition);
       if (tapped != null) {
-        _selectIndex(tapped);
+        _onFaceTap(tapped);
         return;
       }
     }
     _snap();
   }
 
+  void _onFaceTap(int index) {
+    final face = _faces[index];
+    if (face.kind == _FaceKind.plus) {
+      _selectIndex(index);
+      _openAddDialog();
+      return;
+    }
+    if (face.kind == _FaceKind.otherGate) {
+      final already = _selected == index && _pendingTurn == null;
+      _selectIndex(index);
+      if (already) {
+        _enterOtherWheel();
+      } else {
+        _openOtherWhenSettled = true;
+        if (_pendingTurn == null && !_glide.isAnimating) {
+          _openOtherWhenSettled = false;
+          _enterOtherWheel();
+        }
+      }
+      return;
+    }
+    _selectIndex(index);
+  }
+
+  Future<void> _openAddDialog() async {
+    if (_adding || !mounted) return;
+    _adding = true;
+    final result = await showDialog<AddStateResult>(
+      context: context,
+      builder: (context) => const AddStateDialog(),
+    );
+    _adding = false;
+    if (!mounted || result == null) return;
+    final created = await widget.controller.addCustomState(
+      title: result.title,
+      icon: result.icon,
+    );
+    if (!mounted || created == null) return;
+    final index = widget.controller.customs.indexWhere(
+      (state) => state.id == created.id,
+    );
+    if (index >= 0) {
+      _lastIndex = index;
+      _rotation.value = -index * _slice;
+      setState(() {});
+    }
+  }
+
   Future<void> _confirm() async {
     if (_locking) return;
     _finishTurn();
+    final face = _selectedFace;
+    if (face.kind == _FaceKind.otherGate) {
+      _enterOtherWheel();
+      return;
+    }
+    if (face.kind == _FaceKind.plus) {
+      await _openAddDialog();
+      return;
+    }
     setState(() => _locking = true);
     HapticFeedback.mediumImpact();
     await _lock.forward();
@@ -247,18 +394,34 @@ class _OmnitrixPageState extends State<OmnitrixPage>
     // Save and close now. Waiting for the server is what froze the dial
     // while the phone was online. The row is already on the phone, and
     // closing this window starts the background upload if it is still pending.
-    await widget.controller.switchTo(
-      ActivityStates.all[_selected].slug,
-      source: 'dial',
-    );
+    if (face.kind == _FaceKind.custom) {
+      await widget.controller.switchTo(
+        ActivityStates.other,
+        detail: face.detail,
+        source: 'dial',
+      );
+    } else {
+      await widget.controller.switchTo(
+        ActivityStates.all[_selected].slug,
+        source: 'dial',
+      );
+    }
     if (!mounted) return;
-    await _leave();
+    await _closeDial();
   }
 
   /// Preview, opened from settings, sits on top of the home page, so we
   /// just go back to it. The bubble's dial is its own screen: finishing
   /// that screen reveals the app the person was already using.
   Future<void> _leave() async {
+    if (_onOtherWheel) {
+      _leaveOtherWheel();
+      return;
+    }
+    await _closeDial();
+  }
+
+  Future<void> _closeDial() async {
     if (widget.overOtherApps) {
       await widget.controller.closeDial();
       return;
@@ -270,25 +433,34 @@ class _OmnitrixPageState extends State<OmnitrixPage>
   ///
   /// Each icon keeps its own widget and only changes a transform, so a turn
   /// does not rebuild and lay the icons out again on every pointer move.
-  Widget _faces(double side) {
+  Color _faceColor(_Face face, {required bool selected}) {
+    if (face.kind == _FaceKind.plus) {
+      return selected ? const Color(0xFFFEF3C7) : const Color(0xFFFBBF24);
+    }
+    if (_onOtherWheel) {
+      return selected ? const Color(0xFFCCFBF1) : const Color(0xFF5EEAD4);
+    }
+    return selected ? const Color(0xFFE9D5FF) : const Color(0xFFA855F7);
+  }
+
+  Widget _wheelFaces(double side) {
+    final faces = _faces;
     final radius = side * 18 / 64;
     final iconSize = side * 0.10;
     final selectedSize = side * 0.16;
-    final selected = _lastIndex;
+    final selected = _lastIndex.clamp(0, faces.length - 1);
     return Stack(
       fit: StackFit.expand,
       alignment: Alignment.center,
       clipBehavior: Clip.none,
       children: [
-        for (var i = 0; i < _count; i++)
+        for (var i = 0; i < faces.length; i++)
           ValueListenableBuilder<double>(
             valueListenable: _rotation,
             child: Icon(
-              iconForState(ActivityStates.all[i].slug),
+              faces[i].icon,
               size: iconSize,
-              color: i == selected
-                  ? const Color(0xFFE9D5FF)
-                  : const Color(0xFFA855F7),
+              color: _faceColor(faces[i], selected: i == selected),
             ),
             builder: (context, rotation, child) {
               final angle = -math.pi / 2 + i * _slice + rotation;
@@ -302,9 +474,9 @@ class _OmnitrixPageState extends State<OmnitrixPage>
             },
           ),
         Icon(
-          iconForState(ActivityStates.all[selected].slug),
+          faces[selected].icon,
           size: selectedSize,
-          color: const Color(0xFFE9D5FF),
+          color: _faceColor(faces[selected], selected: true),
         ),
       ],
     );
@@ -312,11 +484,17 @@ class _OmnitrixPageState extends State<OmnitrixPage>
 
   @override
   Widget build(BuildContext context) {
-    final state = ActivityStates.all[_lastIndex];
+    final face = _selectedFace;
+    final hintColor = _onOtherWheel
+        ? const Color(0xFF0F766E)
+        : const Color(0xFF6D28D9);
+    final closeColor = _onOtherWheel
+        ? const Color(0xFFCCFBF1)
+        : const Color(0xFFE9D5FF);
     return Scaffold(
       backgroundColor: widget.overOtherApps
           ? const Color(0x99000000)
-          : const Color(0xE6120818),
+          : (_onOtherWheel ? const Color(0xE6041614) : const Color(0xE6120818)),
       body: SafeArea(
         child: Column(
           children: [
@@ -324,7 +502,10 @@ class _OmnitrixPageState extends State<OmnitrixPage>
               alignment: Alignment.centerRight,
               child: IconButton(
                 onPressed: _locking ? null : _leave,
-                icon: const Icon(Icons.close, color: Color(0xFFE9D5FF)),
+                icon: Icon(
+                  _onOtherWheel ? Icons.arrow_back : Icons.close,
+                  color: closeColor,
+                ),
               ),
             ),
             const Spacer(),
@@ -358,7 +539,10 @@ class _OmnitrixPageState extends State<OmnitrixPage>
                           // that picture is cached.
                           RepaintBoundary(
                             child: CustomPaint(
-                              painter: _DialPainter(lock: _lock.value),
+                              painter: _DialPainter(
+                                lock: _lock.value,
+                                other: _onOtherWheel,
+                              ),
                               isComplex: true,
                               willChange: false,
                               child: const SizedBox.expand(),
@@ -370,7 +554,7 @@ class _OmnitrixPageState extends State<OmnitrixPage>
                           // the ring underneath.
                           RepaintBoundary(
                             child: IgnorePointer(
-                              child: SizedBox.expand(child: _faces(side)),
+                              child: SizedBox.expand(child: _wheelFaces(side)),
                             ),
                           ),
                         ],
@@ -381,13 +565,17 @@ class _OmnitrixPageState extends State<OmnitrixPage>
               ),
             ),
             const SizedBox(height: 18),
-            PixelText(state.label.toUpperCase(), scale: 3),
-            const SizedBox(height: 8),
-            const PixelText(
-              'TURN  OR  TAP  THEN  PRESS',
-              scale: 2,
-              color: Color(0xFF6D28D9),
+            PixelText(
+              face.label.toUpperCase(),
+              scale: 3,
+              color: face.kind == _FaceKind.plus
+                  ? const Color(0xFFFBBF24)
+                  : (_onOtherWheel
+                        ? const Color(0xFFCCFBF1)
+                        : const Color(0xFFE9D5FF)),
             ),
+            const SizedBox(height: 8),
+            PixelText('TURN  OR  TAP  THEN  PRESS', scale: 2, color: hintColor),
             const Spacer(),
           ],
         ),
@@ -397,15 +585,17 @@ class _OmnitrixPageState extends State<OmnitrixPage>
 }
 
 class _DialPainter extends CustomPainter {
-  _DialPainter({required this.lock});
+  _DialPainter({required this.lock, required this.other});
 
   final double lock;
+  final bool other;
 
-  static const _void = Color(0xFF120818);
-  static const _purple = Color(0xFFA855F7);
-  static const _deep = Color(0xFF6D28D9);
-  static const _pale = Color(0xFFE9D5FF);
-  static const _black = Color(0xFF1A1028);
+  Color get _void => other ? const Color(0xFF041614) : const Color(0xFF120818);
+  Color get _purple =>
+      other ? const Color(0xFF2DD4BF) : const Color(0xFFA855F7);
+  Color get _deep => other ? const Color(0xFF0F766E) : const Color(0xFF6D28D9);
+  Color get _pale => other ? const Color(0xFFCCFBF1) : const Color(0xFFE9D5FF);
+  Color get _black => other ? const Color(0xFF0B2422) : const Color(0xFF1A1028);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -464,7 +654,7 @@ class _DialPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DialPainter oldDelegate) {
-    return oldDelegate.lock != lock;
+    return oldDelegate.lock != lock || oldDelegate.other != other;
   }
 }
 
@@ -494,6 +684,8 @@ IconData iconForState(String slug) {
       return Icons.bed;
     case 'free':
       return Icons.coffee;
+    case 'other':
+      return Icons.more_horiz;
     default:
       return Icons.circle;
   }
@@ -590,6 +782,17 @@ const _font = <String, List<String>>{
   'X': ['#.#', '#.#', '.#.', '#.#', '#.#'],
   'Y': ['#.#', '#.#', '.#.', '.#.', '.#.'],
   'Z': ['###', '..#', '.#.', '#..', '###'],
+  '0': ['.#.', '#.#', '#.#', '#.#', '.#.'],
+  '1': ['.#.', '##.', '.#.', '.#.', '###'],
+  '2': ['##.', '..#', '.#.', '#..', '###'],
+  '3': ['##.', '..#', '.#.', '..#', '##.'],
+  '4': ['#.#', '#.#', '###', '..#', '..#'],
+  '5': ['###', '#..', '##.', '..#', '##.'],
+  '6': ['.##', '#..', '##.', '#.#', '.##'],
+  '7': ['###', '..#', '.#.', '.#.', '.#.'],
+  '8': ['.#.', '#.#', '.#.', '#.#', '.#.'],
+  '9': ['.#.', '#.#', '.##', '..#', '##.'],
+  '-': ['...', '...', '###', '...', '...'],
 };
 
 Route<void> omnitrixRoute(AppController controller) {

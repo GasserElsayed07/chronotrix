@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'custom_state.dart';
 import 'data/activity_event.dart';
 import 'data/event_db.dart';
 import 'data/settings_store.dart';
@@ -56,6 +57,7 @@ class AppController extends ChangeNotifier {
   AppSettings settings = const AppSettings(baseUrl: '', apiKey: '');
   ActivityEvent? current;
   List<ActivityEvent> recent = const [];
+  List<CustomState> customs = const [];
   List<String> syncLog = const [];
 
   Future<EventDb> _db() async {
@@ -112,6 +114,7 @@ class AppController extends ChangeNotifier {
     final db = await _db();
     current = await db.latest();
     recent = await db.recent();
+    customs = await db.customStates();
     pending = await db.pendingCount();
     syncLog = await SyncLog().read();
     await _pushNotification();
@@ -123,16 +126,53 @@ class AppController extends ChangeNotifier {
   /// does not wait for the server. The dial can close while that upload
   /// is still in flight: Android starts a background upload for any row
   /// that is still pending when the dial window goes away.
-  Future<void> switchTo(String slug, {String source = 'tap'}) async {
+  Future<void> switchTo(
+    String slug, {
+    String source = 'tap',
+    String? detail,
+  }) async {
     var changed = false;
     await _write(() async {
-      if (!ActivityStates.isKnown(slug) || current?.state == slug) return;
+      if (!ActivityStates.isKnown(slug)) return;
+      final title = detail?.trim() ?? '';
+      // Other is a vessel. A bare Other tap has no title to save.
+      if (slug == ActivityStates.other && title.isEmpty) return;
+      final sameState = current?.state == slug;
+      final sameDetail = (current?.detail ?? '') == title;
+      if (sameState && (slug != ActivityStates.other || sameDetail)) return;
       final db = await _db();
-      await db.insertLocal(slug);
+      await db.insertLocal(
+        slug,
+        detail: slug == ActivityStates.other ? title : null,
+      );
       await reloadFromPhone();
       changed = true;
     });
     if (changed) unawaited(flush(source: source));
+  }
+
+  /// Adds a state to the Other wheel. Returns null when the title is empty
+  /// or already on that wheel.
+  Future<CustomState?> addCustomState({
+    required String title,
+    required int icon,
+  }) async {
+    CustomState? created;
+    await _write(() async {
+      final db = await _db();
+      created = await db.addCustomState(title: title, icon: icon);
+      if (created != null) await reloadFromPhone();
+    });
+    return created;
+  }
+
+  CustomState? customFor(String? title) {
+    final cleaned = title?.trim().toLowerCase() ?? '';
+    if (cleaned.isEmpty) return null;
+    for (final state in customs) {
+      if (state.title.toLowerCase() == cleaned) return state;
+    }
+    return null;
   }
 
   Future<void> flush({bool interactive = false, String source = 'tap'}) {
@@ -287,6 +327,8 @@ class AppController extends ChangeNotifier {
       await _bridge.push(
         StatusSnapshot.fromCurrent(
           state: current?.state,
+          detail: current?.detail,
+          icon: customFor(current?.detail)?.icon,
           since: current?.time,
           pending: pending,
           enabled: enabled,

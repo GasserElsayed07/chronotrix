@@ -42,7 +42,11 @@ class PickerPage extends StatelessWidget {
               builder: (context, _) {
                 return StateGrid(
                   selectedSlug: controller.current?.state,
+                  selectedDetail: controller.current?.detail,
+                  customs: controller.customs,
                   onSelect: (slug) => _select(context, slug),
+                  onSelectCustom: (title) =>
+                      _select(context, 'other', detail: title),
                 );
               },
             ),
@@ -52,8 +56,12 @@ class PickerPage extends StatelessWidget {
     );
   }
 
-  Future<void> _select(BuildContext context, String slug) async {
-    await controller.switchTo(slug);
+  Future<void> _select(
+    BuildContext context,
+    String slug, {
+    String? detail,
+  }) async {
+    await controller.switchTo(slug, detail: detail);
     if (!context.mounted) return;
     // From the notification, leave the app after the tap. The sticky
     // notification is already updated. From anywhere else, just close this page.

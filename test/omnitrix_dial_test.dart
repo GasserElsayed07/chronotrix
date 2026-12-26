@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:chronotrix/app_controller.dart';
+import 'package:chronotrix/custom_state.dart';
 import 'package:chronotrix/data/event_db.dart';
 import 'package:chronotrix/data/settings_store.dart';
 import 'package:chronotrix/notify/status_bridge.dart';
@@ -33,10 +34,27 @@ class _DialController extends AppController {
   });
 
   String? switched;
+  String? switchedDetail;
 
   @override
-  Future<void> switchTo(String slug, {String source = 'tap'}) async {
+  Future<void> switchTo(
+    String slug, {
+    String source = 'tap',
+    String? detail,
+  }) async {
     switched = slug;
+    switchedDetail = detail;
+  }
+
+  @override
+  Future<CustomState?> addCustomState({
+    required String title,
+    required int icon,
+  }) async {
+    final created = CustomState(id: 'custom-1', title: title, icon: icon);
+    customs = [...customs, created];
+    notifyListeners();
+    return created;
   }
 }
 
@@ -58,6 +76,19 @@ void main() {
       if (file.existsSync()) file.deleteSync();
     }
     database = await EventDb.open();
+    // Widget tests do not load the icon font on their own, so the faces
+    // would otherwise photograph as empty squares.
+    final iconFont = [
+      '/opt/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+      'build/unit_test_assets/fonts/MaterialIcons-Regular.otf',
+    ].map(File.new).where((file) => file.existsSync()).firstOrNull;
+    if (iconFont != null) {
+      final icons = FontLoader('MaterialIcons')
+        ..addFont(
+          Future.value(ByteData.sublistView(iconFont.readAsBytesSync())),
+        );
+      await icons.load();
+    }
   });
 
   setUp(() async {
@@ -116,7 +147,7 @@ void main() {
     final dial = tester.getRect(find.byType(AspectRatio));
     final side = dial.shortestSide - 56;
     final radius = side * 18 / 64;
-    const count = 11;
+    const count = 12;
     final slice = 2 * math.pi / count;
     final angle = -math.pi / 2 + index * slice + rotation;
     return dial.center +
@@ -192,5 +223,53 @@ void main() {
     await pressCenter(tester);
 
     expect(controller.switched, 'eating');
+  });
+
+  testWidgets('tapping Other opens the other wheel, and plus adds a state', (
+    tester,
+  ) async {
+    await openDial(tester);
+
+    // Other sits one face clockwise from Free, which is index 11.
+    await tester.tapAt(faceCenter(tester, 11));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is PixelText && widget.text == 'ADD',
+      ),
+      findsOneWidget,
+    );
+    expect(controller.switched, isNull);
+    await saveShot(tester, 'other_wheel_plus.png');
+
+    await pressCenter(tester);
+    expect(find.text('New state'), findsOneWidget);
+    await saveShot(tester, 'add_state_dialog.png');
+
+    await tester.enterText(find.byType(TextField), 'Gym');
+    await tester.tap(find.byKey(const ValueKey('icon-selector')));
+    await tester.pumpAndSettle();
+    expect(find.text('Icon'), findsOneWidget);
+    await saveShot(tester, 'add_state_icon_grid.png');
+    await tester.tap(find.byKey(ValueKey('pick-icon-${Icons.star.codePoint}')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('save-state')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is PixelText && widget.text == 'GYM',
+      ),
+      findsOneWidget,
+    );
+    await saveShot(tester, 'other_wheel_gym.png');
+
+    await pressCenter(tester);
+
+    expect(controller.switched, 'other');
+    expect(controller.switchedDetail, 'Gym');
+    expect(find.text('Open dial'), findsOneWidget);
   });
 }

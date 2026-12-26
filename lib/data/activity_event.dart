@@ -12,6 +12,7 @@ class ActivityEvent {
     required this.timestamp,
     required this.synced,
     required this.createdAt,
+    this.detail,
   });
 
   final String id;
@@ -19,6 +20,9 @@ class ActivityEvent {
   final String timestamp;
   final bool synced;
   final String createdAt;
+
+  /// The custom title when [state] is `other`. Null for every other state.
+  final String? detail;
 
   DateTime get time => DateTime.parse(timestamp);
 
@@ -29,6 +33,7 @@ class ActivityEvent {
       timestamp: timestamp,
       synced: synced ?? this.synced,
       createdAt: createdAt,
+      detail: detail,
     );
   }
 }

@@ -46,7 +46,8 @@ object OmnitrixBubble {
     /** Redraws the core so the bubble shows the state just saved. */
     fun refresh(context: Context) {
         val bubble = view as? PixelWatchView ?: return
-        bubble.showState(StatusPrefs.read(context.applicationContext).state)
+        val snapshot = StatusPrefs.read(context.applicationContext)
+        bubble.showState(snapshot.state, snapshot.icon)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -69,8 +70,9 @@ object OmnitrixBubble {
                 x = startX
                 y = startY
             }
+        val snapshot = StatusPrefs.read(app)
         val bubble =
-            PixelWatchView(app, StatusPrefs.read(app).state).apply {
+            PixelWatchView(app, snapshot.state, snapshot.icon).apply {
                 setOnTouchListener(DragListener(app, params, manager))
             }
         try {
@@ -159,8 +161,10 @@ object OmnitrixBubble {
 private class PixelWatchView(
     context: Context,
     initialSlug: String,
+    initialIcon: Int,
 ) : View(context) {
     private var slug: String = initialSlug
+    private var customIcon: Int = initialIcon
     private val bitmap = drawWatch(32)
     private val paint = Paint().apply { isFilterBitmap = false }
     private val iconPaint =
@@ -171,15 +175,16 @@ private class PixelWatchView(
         }
     private val iconBounds = Rect()
 
-    fun showState(next: String) {
-        if (next == slug) return
+    fun showState(next: String, icon: Int) {
+        if (next == slug && icon == customIcon) return
         slug = next
+        customIcon = icon
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawBitmap(bitmap, null, android.graphics.Rect(0, 0, width, height), paint)
-        val mark = iconFor(slug)
+        val mark = if (customIcon != 0) String(Character.toChars(customIcon)) else iconFor(slug)
         iconPaint.textSize = width.coerceAtMost(height) * 0.46f
         iconPaint.getTextBounds(mark, 0, mark.length, iconBounds)
         canvas.drawText(
@@ -238,6 +243,7 @@ private fun iconFor(slug: String): String {
             "training" -> 0xE28D
             "sleep" -> 0xE0D7
             "free" -> 0xE178
+            "other" -> 0xE402
             else -> 0xE163
         }
     return String(Character.toChars(code))

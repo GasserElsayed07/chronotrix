@@ -85,7 +85,8 @@ object StatusChannel {
         val sinceMs = (map["sinceMs"] as? Number)?.toLong() ?: 0L
         val pending = (map["pending"] as? Number)?.toInt() ?: 0
         val enabled = map["enabled"] as? Boolean
-        StatusPrefs.write(context, state, label, sinceMs, pending, enabled)
+        val icon = (map["icon"] as? Number)?.toInt() ?: 0
+        StatusPrefs.write(context, state, label, sinceMs, pending, enabled, icon)
         OmnitrixBubble.refresh(context)
         if (StatusPrefs.isEnabled(context)) {
             StatusNotification.show(context)

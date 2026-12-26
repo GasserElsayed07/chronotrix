@@ -69,7 +69,11 @@ class _HomePageState extends State<HomePage> {
                 const SizedBox(height: 28),
                 StateGrid(
                   selectedSlug: controller.current?.state,
+                  selectedDetail: controller.current?.detail,
+                  customs: controller.customs,
                   onSelect: controller.switchTo,
+                  onSelectCustom: (title) =>
+                      controller.switchTo('other', detail: title),
                 ),
                 const SizedBox(height: 32),
                 const Text(
@@ -160,7 +164,7 @@ class _Now extends StatelessWidget {
     final current = controller.current;
     final label = current == null
         ? 'Free'
-        : ActivityStates.labelOrSlug(current.state);
+        : ActivityStates.displayLabel(current.state, current.detail);
     final duration = current == null
         ? '—'
         : formatDuration(DateTime.now().difference(current.time));
@@ -265,7 +269,7 @@ class _RecentRow extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              ActivityStates.labelOrSlug(event.state),
+              ActivityStates.displayLabel(event.state, event.detail),
               style: const TextStyle(color: ChronoColors.text),
             ),
           ),
